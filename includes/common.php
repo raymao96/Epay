@@ -1,4 +1,5 @@
 <?php
+$_SERVER['HTTP_HOST'] = 'epay.rapps.click';
 //error_reporting(0);
 error_reporting(E_ERROR | E_PARSE | E_COMPILE_ERROR);
 if(defined('IN_CRONLITE'))return;

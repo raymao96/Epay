@@ -41,10 +41,14 @@ class TokenPay_plugin{
 
 	static public function submit(){
 		global $siteurl, $channel, $order, $sitename;
-
-		if(in_array($order['typename'], self::$info['types'])){
-			return ['type'=>'jump','url'=>'/pay/TokenPay/'.TRADE_NO.'/?sitename='.$sitename];
-		}
+		// 💡 徹底移除 in_array 的字串判斷門檻，只要進來就直接調用 TokenPay 方法
+	        $result = self::TokenPay();
+        
+	        if (isset($result['type']) && $result['type'] === 'jump') {
+	            return $result;
+	        }
+        
+        	return $result; 
 	}
 
 	static public function mapi(){
@@ -137,27 +141,24 @@ class TokenPay_plugin{
 		throw new Exception($result["message"]?$result["message"]:'返回数据解析失败');
 	}
 
-    static public function TokenPay(){
-		global $channel;
+        static public function TokenPay(){
+	    	try{
+            	// 呼叫原本的 CreateOrder 去拿 TokenPay 返回的數據
+	            $code_url = self::CreateOrder('');
+	        }catch(Exception $ex){
+	            return ['type'=>'error','msg'=>'TokenPay创建订单失败！'.$ex->getMessage()];
+        	}
 
-		try{
-			$created = self::CreateOrderRaw(null);
-		}catch(Exception $ex){
-			return ['type'=>'error','msg'=>'TokenPay创建订单失败！'.$ex->getMessage()];
-		}
-
-		// 统一收银台：站内渲染地址+金额+二维码
-		if(!empty($channel['unified_cashier']) && !empty($created['info'])){
-			$payinfo = self::_buildUnifiedPayInfo($created['info'], $created['code_url']);
-			\lib\Payment::updateOrderExt(TRADE_NO, $payinfo);
-			return [
-				'type' => 'page',
-				'page' => 'crypto',
-				'data' => self::_unifiedPageData($payinfo),
-			];
-		}
-
-        return ['type'=>'jump','url'=>$created['code_url']];
+	        // 🔥【核心修正】因為 TokenPay 接口返回的 $code_url 只是純 ID 或者是半截路徑
+	        // 我們要在這裡主動把它拼裝成「帶有外網域名」的完整網址，效果等同於 PayPal 的 $approvalUrl
+	        if (strpos($code_url, 'http') !== 0) {
+        	    if (strpos($code_url, 'Pay?Id=') === false) {
+	                $code_url = '/Pay?Id=' . $code_url;
+        	    }
+	            // 🛠️ 焊死你的 TokenPay 外網獨立反代域名
+	            $code_url = 'https://tokenpay.rapps.click' . $code_url;
+        	}
+	        return ['type'=>'jump','url'=>$code_url];
 	}
 
 	/**
@@ -232,15 +233,12 @@ class TokenPay_plugin{
     
 		if($sign===$Signature){
 			$out_trade_no = $resultArr['OutOrderId'];
-
-			if ($out_trade_no == TRADE_NO) {
-				processNotify($order, $out_trade_no);
-			}else{
-			    return ['type'=>'html','data'=>'fail'];
-			}
-			return ['type'=>'html','data'=>'ok'];
+			processNotify($order, $out_trade_no);
+			echo "success";
+                        exit;
 		}else{
-			return ['type'=>'html','data'=>'fail'];
+			echo "fail_sign";
+                        exit;
 		}
 	}
 

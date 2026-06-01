@@ -1,2 +1,4 @@
 plugins/.DS_Store
 .DS_Store
+config.php
+install/install.lock
