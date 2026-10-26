@@ -32,6 +32,15 @@ class TokenPay_plugin{
 				],
 				'note' => '开启后：下单后直接在本站收银台展示收款地址与金额，保持站点品牌与 UI 一致；回调链路不变。',
 			],
+            'signature_algorithm' => [
+                'name' => '签名算法',
+                'type' => 'select',
+                'options' => [
+                    '0' => 'MD5（兼容模式）',
+                    '1' => 'HMAC-SHA256（推荐）',
+                ],
+                'note' => '须与 TokenPay 服务端配置一致',
+            ],
 		],
 		'select' => null,
 		'note' => '', //支付密钥填写说明
@@ -79,21 +88,22 @@ class TokenPay_plugin{
 		return json_decode($response, true);
 	}
 
-    static public function Sign($params,$appKey){
-        if(!empty($params)){
-           $p =  ksort($params);
-           if($p){
-               $str = '';
-               foreach ($params as $k=>$val){
-                   $str .= $k .'=' . $val . '&';
-               }
-               $strs = rtrim($str, '&').$appKey;
+    static public function Sign($params, $appKey){
+        global $channel;
+        unset($params['Signature']);
+        $params = array_filter($params, function($v){ return $v !== null && $v !== ''; });
+        ksort($params, SORT_STRING);
 
-               return md5($strs);
-           }
+        $parts = [];
+        foreach($params as $k => $v){
+            if(is_bool($v)) $v = $v ? 'true' : 'false';
+            $parts[] = $k . '=' . $v;
         }
-        
-        return null;
+        $str = implode('&', $parts);
+
+        return (($channel['signature_algorithm'] ?? '0') === '1')
+            ? hash_hmac('sha256', $str, $appKey)
+            : md5($str . $appKey);
     }
     
     
@@ -219,28 +229,35 @@ class TokenPay_plugin{
 	}
 
 	//异步回调
-	static public function notify(){
-		global $channel, $order;
+    static public function notify(){
+        global $channel, $order;
 
-		$resultJson = file_get_contents("php://input");
-		$resultArr = json_decode($resultJson,true);
-		$Signature = $resultArr["Signature"];
-		
-		//生成签名时取出 Signature 字段
-		unset($resultArr['Signature']);
-		
-		$sign = self::Sign($resultArr,$channel['appkey']);
-    
-		if($sign===$Signature){
-			$out_trade_no = $resultArr['OutOrderId'];
-			processNotify($order, $out_trade_no);
-			echo "success";
-                        exit;
-		}else{
-			echo "fail_sign";
-                        exit;
-		}
-	}
+        $resultJson = file_get_contents("php://input");
+        $resultArr = json_decode($resultJson, true);
+
+        if(!is_array($resultArr)){
+            echo "fail_data";
+            exit;
+        }
+
+        $Signature = (string)($resultArr['Signature'] ?? '');
+        unset($resultArr['Signature']);
+
+        $sign = self::Sign($resultArr, $channel['appkey']);
+
+        if($Signature !== '' && hash_equals($sign, strtolower($Signature))){
+            if((int)($resultArr['Status'] ?? 0) !== 1){
+                echo "fail_status";
+                exit;
+            }
+            processNotify($order, $resultArr['OutOrderId']);
+            echo "success";
+            exit;
+        }else{
+            echo "fail_sign";
+            exit;
+        }
+    }
 
 	//支付返回页面
 	static public function return(){
